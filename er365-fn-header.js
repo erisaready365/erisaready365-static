@@ -1,4 +1,4 @@
-/* er365-fn-header.js  v2.9  (2026-09-11) */
+/* er365-fn-header.js  v2.10  (2026-12-22) */
 /**
  * ERISAReady365 - Fiduciary Navigator form-page header
  * ====================================================
@@ -22,6 +22,17 @@
  * IIFE below. Nothing else carries a version number.
  *
  * ----------------------------------------------------------------
+ * v2.10 (2026-12-22)  SECURITY HARDENING
+ *   - Header render no longer uses innerHTML for user-controlled values.
+ *     The USER.name value is now injected via createTextNode / textContent,
+ *     eliminating a potential XSS vector where a Caspio-stored user name
+ *     containing HTML or <script> fragments could execute at render time.
+ *   - Logo element and brand/user wrappers are now built with
+ *     document.createElement for consistency, so no concatenated HTML
+ *     string touches user-sourced data.
+ *   - No functional/visual change. Rendered output is identical.
+ *   - Safe to deploy without touching any Caspio AppPage mount blocks.
+ *
  * v2.9 (2026-09-11)
  *   - Multi-select manager now reads its stored value from EITHER a
  *     bound input OR the unbound _<Q_ID>_Repop calculated value.
@@ -59,7 +70,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.9';
+  var VERSION = '2.10';
 
   try {
     console.log('%c[ER365] FN Header v' + VERSION + ' loaded',
@@ -305,7 +316,7 @@
 
 
   /* ==============================================================
-     3.  HEADER RENDER
+     3.  HEADER RENDER  (v2.10 - XSS-hardened)
      ============================================================== */
   var FN_LOGO_URL = 'https://erisaready365.com/wp-content/uploads/2026/08/Fiduciary-Navigator-Bold-Large-lg-font-longated-scaled.webp';
   var USER  = window.ER365_USER || {};
@@ -338,16 +349,34 @@
     var wrap = document.createElement('div');
     wrap.className = 'er365-fn-hdr';
 
+    // Top row (brand + user welcome)
     var top = document.createElement('div');
     top.className = 'er365-fn-hdr-top';
-    top.innerHTML =
-      '<div class="er365-fn-hdr-brand">' +
-        '<img src="' + FN_LOGO_URL + '" alt="Fiduciary Navigator">' +
-      '</div>' +
-      '<div class="er365-fn-hdr-user">Welcome, <strong>' +
-        safe(USER.name, 'User') + '</strong></div>';
+
+    // Brand block - logo URL is a hardcoded constant above, not user-controlled
+    var brand = document.createElement('div');
+    brand.className = 'er365-fn-hdr-brand';
+    var logoImg = document.createElement('img');
+    logoImg.src = FN_LOGO_URL;
+    logoImg.alt = 'Fiduciary Navigator';
+    brand.appendChild(logoImg);
+    top.appendChild(brand);
+
+    // User welcome block - USER.name is set by Caspio and may contain
+    // characters that would be unsafe via innerHTML. Build with
+    // createTextNode + textContent so any HTML in the name renders as
+    // literal text (XSS-hardened per v2.10).
+    var userDiv = document.createElement('div');
+    userDiv.className = 'er365-fn-hdr-user';
+    userDiv.appendChild(document.createTextNode('Welcome, '));
+    var nameStrong = document.createElement('strong');
+    nameStrong.textContent = safe(USER.name, 'User');
+    userDiv.appendChild(nameStrong);
+    top.appendChild(userDiv);
+
     wrap.appendChild(top);
 
+    // Progress track + pill - STEP and TOTAL are parseInt'd above, text-only
     var track = document.createElement('div');
     track.className = 'er365-fn-hdr-progress-track';
     var pill = document.createElement('div');
