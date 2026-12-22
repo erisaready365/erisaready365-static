@@ -1,7 +1,19 @@
-/* er365-header.js v4.22 */
+/* er365-header.js v4.23 */
 /**
- * ERISAReady365 Header Component (v4.22)
+ * ERISAReady365 Header Component (v4.23)
  * =====================================
+ *
+ * v4.23 CHANGES (2026-12-22) - TABNABBING HARDENING (no functional change):
+ *   - WINDOW.OPEN NOOPENER: avatar items with openIn:'newtab' now open
+ *     via window.open(url, '_blank', 'noopener,noreferrer'). Prevents
+ *     the opened tab from accessing window.opener on the parent (which
+ *     a malicious destination could use to rewrite the parent's
+ *     location - "reverse tabnabbing"). Modern browsers often apply
+ *     noopener implicitly to _blank, but the explicit flags harden
+ *     against older browsers and mis-rendered contexts.
+ *   - No functional / visual change. Newtab avatar items (SOC Academy,
+ *     Tutorials, FAQs, all Support items) still open in a new tab
+ *     exactly as before.
  *
  * v4.22 CHANGES (2026-12-22) - SECURITY HARDENING (no functional change):
  *   - URL VALIDATION: LOGOUT_URL and AFTER_LOGOUT_URL are now validated
@@ -246,7 +258,7 @@
 (function () {
   'use strict';
 
-  try { console.log('%c[ER365] Header v4.22 loaded', 'color:#4A7EDE;font-weight:bold'); } catch(e){}
+  try { console.log('%c[ER365] Header v4.23 loaded', 'color:#4A7EDE;font-weight:bold'); } catch(e){}
 
   // ---------------------------------------------------------
   // v4.22 - URL SAFETY HELPERS
@@ -1280,7 +1292,10 @@
     var url = itemUrl(item);
     if (!url) return;
     if (item.openIn === 'modal')  return openModal(url, item.label);
-    if (item.openIn === 'newtab') return window.open(url, '_blank');
+    // v4.23: noopener,noreferrer blocks reverse tabnabbing via window.opener.
+    // Modern browsers often apply noopener implicitly to _blank, but the
+    // explicit flags harden against older browsers and edge contexts.
+    if (item.openIn === 'newtab') return window.open(url, '_blank', 'noopener,noreferrer');
     return navigateTo(url);
   }
 
