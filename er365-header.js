@@ -1,7 +1,24 @@
-/* er365-header.js v4.21 */
+/* er365-header.js v4.22 */
 /**
- * ERISAReady365 Header Component (v4.21)
+ * ERISAReady365 Header Component (v4.22)
  * =====================================
+ *
+ * v4.22 CHANGES (2026-12-22) - SECURITY HARDENING (no functional change):
+ *   - URL VALIDATION: LOGOUT_URL and AFTER_LOGOUT_URL are now validated
+ *     at CFG read time via isSafeUrl(). Only http://, https://, and
+ *     same-origin relative paths (starting with "/") are honored. Any
+ *     javascript:, data:, vbscript:, or other scheme falls back to the
+ *     hardcoded default. Prevents a malformed CFG from executing
+ *     arbitrary code at logout.
+ *   - POSTMESSAGE ORIGIN CHECK: the modal iframe close-message handler
+ *     now verifies e.origin matches the current window origin before
+ *     honoring the { type: 'er365-close-modal' } message. Prevents an
+ *     untrusted iframe from closing the modal prematurely.
+ *   - NAV_URL VALIDATION: window.ER365_NAV_URL is also validated via
+ *     isSafeUrl() before fetch, with a trust comment added noting that
+ *     this must be set only from trusted mount-block code.
+ *   - No functional / visual change. Rendered header, nav behavior,
+ *     breadcrumb logic, idle timeout, and avatar menu are identical.
  *
  * v4.21 CHANGES (2026-09-12) - BREADCRUMB TRAIL:
  *   - Adds a breadcrumb trail to the end of the welcome row, after
@@ -229,7 +246,29 @@
 (function () {
   'use strict';
 
-  try { console.log('%c[ER365] Header v4.21 loaded', 'color:#4A7EDE;font-weight:bold'); } catch(e){}
+  try { console.log('%c[ER365] Header v4.22 loaded', 'color:#4A7EDE;font-weight:bold'); } catch(e){}
+
+  // ---------------------------------------------------------
+  // v4.22 - URL SAFETY HELPERS
+  // ---------------------------------------------------------
+  //
+  // isSafeUrl() accepts only:
+  //   - absolute http:// or https:// URLs
+  //   - same-origin relative paths starting with "/" (e.g. "/users/x202vq/logout")
+  // Rejects javascript:, data:, vbscript:, file:, about:, and anything else
+  // that could execute code or escape the intended navigation scope. Returns
+  // the passed-in url when safe, otherwise returns the provided fallback.
+  function isSafeUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    var trimmed = url.trim();
+    if (!trimmed) return false;
+    if (/^https?:\/\//i.test(trimmed)) return true;
+    if (trimmed.charAt(0) === '/' && trimmed.charAt(1) !== '/') return true;  // same-origin absolute path (reject protocol-relative //evil.com)
+    return false;
+  }
+  function safeUrlOrFallback(url, fallback) {
+    return isSafeUrl(url) ? url : fallback;
+  }
 
   // ---------------------------------------------------------
   // CONFIGURATION
@@ -241,8 +280,9 @@
     CFG.logoUrl ||
     'https://erisaready365.com/wp-content/uploads/2026/07/ERISA-READY-365-With-1-tm-bottom-BOLD-TAG.png';
 
-  var LOGOUT_URL = CFG.logoutUrl || '/users/x202vq/logout';
-  var AFTER_LOGOUT_URL = CFG.afterLogoutUrl || 'https://erisaready365.com';  // v4.17: where to land after full logout
+  // v4.22: validate via isSafeUrl() - rejects javascript:/data:/etc. CFG schemes
+  var LOGOUT_URL       = safeUrlOrFallback(CFG.logoutUrl,       '/users/x202vq/logout');
+  var AFTER_LOGOUT_URL = safeUrlOrFallback(CFG.afterLogoutUrl, 'https://erisaready365.com');
   var IDLE_TIMEOUT_MS  = CFG.idleTimeoutMs  || (60 * 60 * 1000);              // v4.20: 60min — safety buffer vs Caspio server timeout
   var KEEP_ALIVE_MS    = CFG.keepAliveMs    || (20 * 60 * 1000);              // v4.20: ping Caspio every 20min to keep session alive
   var PROFILE_PAGE = CFG.profilePage || 'my-account';
@@ -647,7 +687,15 @@
 
   function loadNavItems(callback) {
     // 1) Caspio DataPage endpoint (future dynamic nav table)
-    var url = window.ER365_NAV_URL || CFG.navUrl;
+    // v4.22 - trust assumption: window.ER365_NAV_URL / CFG.navUrl must ONLY
+    // be set from trusted mount-block code (never from query strings or
+    // other untrusted inputs). Validated via isSafeUrl() before fetch to
+    // reject javascript:, data:, and other non-HTTP(S) schemes.
+    var rawUrl = window.ER365_NAV_URL || CFG.navUrl;
+    var url = isSafeUrl(rawUrl) ? rawUrl : null;
+    if (rawUrl && !url) {
+      console.warn('[ER365 Header] window.ER365_NAV_URL rejected (not http(s) or same-origin path) - falling back.');
+    }
     if (url) {
       fetch(url, { credentials: 'include' })
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
@@ -1279,8 +1327,12 @@
     }
     function escHandler(e) { if (e.key === 'Escape') cleanup(); }
     function msgHandler(e) {
+      // v4.22: origin check - only honor close messages from the same origin
+      // as the current window. Prevents an untrusted iframe (even one running
+      // inside our modal) from closing the modal via a crafted postMessage.
+      if (!e || e.origin !== window.location.origin) return;
       // Child iframe can self-close by posting { type: 'er365-close-modal' }
-      if (e && e.data && e.data.type === 'er365-close-modal') cleanup();
+      if (e.data && e.data.type === 'er365-close-modal') cleanup();
     }
 
     closeBtn.addEventListener('click', cleanup);
@@ -1394,7 +1446,8 @@
     try { sessionStorage.clear(); } catch (e) {}
 
     // Step 2 — destroy the server-side session by hitting Caspio's
-    // logout endpoint in a hidden iframe (no page navigation yet)
+    // logout endpoint in a hidden iframe (no page navigation yet).
+    // v4.22: LOGOUT_URL was validated via isSafeUrl() at CFG read time.
     var iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
     iframe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;border:0;';
@@ -1403,7 +1456,8 @@
 
     // Step 3 — after brief delay to let the logout request complete,
     // navigate the main window to the marketing site (with cache-bust
-    // query string so browser fetches fresh)
+    // query string so browser fetches fresh).
+    // v4.22: AFTER_LOGOUT_URL was validated via isSafeUrl() at CFG read time.
     setTimeout(function () {
       var sep = AFTER_LOGOUT_URL.indexOf('?') >= 0 ? '&' : '?';
       window.location.replace(AFTER_LOGOUT_URL + sep + '_=' + Date.now());
@@ -1541,4 +1595,3 @@
     boot();
   }
 })();
-
